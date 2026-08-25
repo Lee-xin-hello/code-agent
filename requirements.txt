@@ -1,0 +1,9 @@
+# 运行核心与测试
+pytest>=8.0
+
+# 交互式全屏 TUI（codeagent.cli）
+textual>=0.60
+
+# 真实 LLM Provider（可选：仅在调用真实 DashScope/DeepSeek 时需要）
+# 未安装时，MockProvider 及全部测试/demo 仍可正常运行
+dashscope>=1.20.0

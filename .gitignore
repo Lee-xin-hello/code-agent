@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+log/
+traces/
+ARCHITECTURE.md
+tests/
+_d.txt
+_t.txt
+_d.txt
+_t.txt
