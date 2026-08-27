@@ -150,14 +150,52 @@ python -m codeagent.cli [OPTIONS]
 
 ## 执行轨迹与成本分析
 
-`--trace` 开启后，每次运行生成 `traces/{run_id}.jsonl`，记录全部事件（思考、LLM 调用耗时与 token 用量、工具调用与完整结果、压缩、派生），主/子 Agent 通过同一 run_id 串联：
+`--trace` 开启后，每次运行生成一份轨迹文件（默认 `traces/{run_id}.jsonl`；Windows 快速启动脚本 `agent.ps1` 默认落盘到 `log/`），记录全部事件：模型思考、LLM 调用耗时与 token 用量、每次工具调用及其完整结果、上下文压缩、子 Agent 派生——主/子 Agent 通过同一 run_id 串联成完整轨迹。
+
+### 查看报告（推荐）：耗时瀑布 + 成本报表
+
+用内置的 `trace_report` 把一次运行渲染成纯文本报告：
 
 ```bash
-python -m codeagent.trace_report --trace-dir log --list                  # 列出所有运行
-python -m codeagent.trace_report --trace-dir log --latest                # 最近一次：耗时瀑布 + 成本
-python -m codeagent.trace_report --trace-dir log --run-id 20260825_...   # 指定运行
-python -m codeagent.trace_report --trace-dir log --latest --price 0.001:0.002   # 按单价算钱
+python -m codeagent.trace_report --trace-dir log --list                        # 列出所有历史运行
+python -m codeagent.trace_report --trace-dir log --latest                      # 最近一次的完整报告
+python -m codeagent.trace_report --trace-dir log --run-id 20260825_170910_...  # 指定某次运行
+python -m codeagent.trace_report --trace-dir log --latest --price 0.001:0.002  # 按单价计算成本
 ```
+
+`--price` 格式为 `prompt:completion`（美元 / 1K token），可多次传入或按模型区分（`--price deepseek-v4-pro-0813=0.001:0.002`）。
+
+报告示例（节选）：
+
+```
+run_id=20260825_170910_a3df8608  total_tokens=174685 (prompt=170874, completion=3811, llm_calls=11)
+
+== 耗时瀑布 (waterfall) ==
+llm_call(deepseek-v4-pro-0813) |##----------------------------|  1871.53 ms
+list_dir                       |------------------------------|     3.69 ms
+read_file                      |------------------------------|    37.22 ms
+llm_call(deepseek-v4-pro-0813) |######------------------------|  6042.58 ms
+bash                           |------------------------------|    61.75 ms
+llm_call(deepseek-v4-pro-0813) |##############################| 29321.76 ms  <= slowest
+------------------------------------------------------------------------------
+total (sum of steps)                                            76984.13 ms
+
+== 成本报表 (cost report) ==
+agent           model              calls   prompt   compl   total     cost($)
+-----------------------------------------------------------------------------
+orchestrator    deepseek-v4-pro-0     11   170874    3811  174685         n/a
+-----------------------------------------------------------------------------
+TOTAL                                 11   170874    3811  174685         n/a
+```
+
+一眼可见：哪一步 LLM 调用最慢（自动标记 `<= slowest`）、token 花在哪、按单价折算花了多少钱——适合事后分析与性能调优。
+
+### 查看原始 JSONL（逐事件审计)
+
+轨迹是标准 JSONL，每行一个事件（`reasoning` / `tool_call` / `tool_result` 含完整原文 / `llm_call` 含 usage / `final` 等），可直接打开排查「当时工具返回了什么、模型想了什么」。
+
+> **Windows 提示**：PowerShell 5.1 下运行 `trace_report` 建议加 `-X utf8` 避免中文乱码：
+> `python -X utf8 -m codeagent.trace_report --trace-dir log --latest`
 
 ## 作为库使用
 

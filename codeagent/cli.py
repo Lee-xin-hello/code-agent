@@ -23,7 +23,7 @@ import argparse
 import os
 import sys
 import time
-from typing import Any, Optional
+from typing import Any
 
 from .agents.orchestrator import Orchestrator
 from .builder import build_orchestrator
@@ -33,7 +33,7 @@ try:
     from textual.app import App, ComposeResult
     from textual.binding import Binding
     from textual.containers import VerticalScroll
-    from textual.widgets import Collapsible, Footer, Input, Static
+    from textual.widgets import Collapsible, Footer, Input, Markdown, Static
 except ImportError:  # pragma: no cover
     print("未安装 textual，请先 `pip install textual>=0.60`（或 pip install -r requirements.txt）。")
     sys.exit(1)
@@ -41,12 +41,65 @@ except ImportError:  # pragma: no cover
 
 # ------------------------ 消息气泡组件 ------------------------
 class Bubble(Static):
-    """一条消息气泡：左侧色条 + 内容。role 决定配色。"""
+    """用户、系统或错误消息气泡；模型回答由 AssistantAnswer 渲染。"""
 
-    def __init__(self, text: str, role: str = "assistant") -> None:
-        super().__init__(text)
+    def __init__(self, text: str, role: str = "system") -> None:
+        super().__init__(text, markup=False)
         self.add_class("bubble")
         self.add_class(f"bubble-{role}")
+
+
+class AssistantAnswer(Markdown):
+    """支持标题、列表、引用、表格和代码块的模型回答。"""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.add_class("assistant-answer")
+
+
+class ThoughtBlock(Collapsible):
+    """运行时自动展开并计时，得到模型决策后自动折叠的思考块。"""
+
+    def __init__(self) -> None:
+        self._started_at = time.monotonic()
+        self._finished = False
+        self._timer: Any = None
+        self._reasoning_parts: list[str] = []
+        self._body_markdown = "*模型正在思考…*"
+        self._body = Markdown(self._body_markdown, classes="thought-content")
+        super().__init__(self._body, title="Thought · 0.0s", collapsed=False)
+        self.add_class("thought-block")
+
+    def on_mount(self) -> None:
+        self._body.update(self._body_markdown)
+        if not self._finished:
+            self._timer = self.set_interval(0.1, self._refresh_elapsed)
+
+    def _refresh_elapsed(self) -> None:
+        if not self._finished:
+            elapsed = time.monotonic() - self._started_at
+            self.title = f"Thought · {elapsed:.1f}s"
+
+    def append_reasoning(self, text: str) -> None:
+        if text:
+            self._reasoning_parts.append(text)
+            self._body_markdown = "\n\n".join(self._reasoning_parts)
+            if self._body.is_mounted:
+                self._body.update(self._body_markdown)
+
+    def finish(self) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        if self._timer is not None:
+            self._timer.pause()
+        if not self._reasoning_parts:
+            self._body_markdown = "*本轮未返回独立思考内容。*"
+            if self._body.is_mounted:
+                self._body.update(self._body_markdown)
+        elapsed = time.monotonic() - self._started_at
+        self.title = f"Thought · {elapsed:.1f}s"
+        self.collapsed = True
 
 
 class ToolLine(Static):
@@ -76,24 +129,70 @@ class CodeAgentApp(App):
 
     .bubble {
         margin: 1 0 0 0;
-        padding: 0 2;
+        padding: 1 2;
     }
-    /* 用户消息：浅色块 + 左侧蓝条（对应图里顶部那条） */
-    .bubble-user   { border-left: thick #4a90d9; color: #d8d8d8; background: #1b1b1b; }
-    /* 助手消息：无背景，仅正文（贴近图里正文直接铺在底色上） */
-    .bubble-assistant { color: #ededed; padding: 0 0; margin: 1 0 0 0; }
-    .bubble-error  { border-left: thick #d9534f; color: #ff9a94; }
-    .bubble-system { color: #8f8f8f; padding: 0 0; }
+    /* 用户消息：深色块 + 左侧蓝条 */
+    .bubble-user {
+        border-left: thick #4a90e2;
+        color: #e6e6e6;
+        background: #171717;
+    }
+    .bubble-error  { border-left: thick #d9534f; color: #ff9a94; background: #1b1111; }
+    .bubble-system { color: #8f8f8f; padding: 0 1; background: transparent; }
 
-    /* Thought：更亮的橙，无背景，只留标题色 */
-    Collapsible {
+    /* 模型回答：Markdown 排版，正文不套气泡，突出内容层次 */
+    .assistant-answer {
+        margin: 1 0 0 0;
+        padding: 0 1;
+        color: #e8e8e8;
+        background: transparent;
+    }
+    .assistant-answer MarkdownParagraph { margin: 0 0 1 0; }
+    .assistant-answer MarkdownH1,
+    .assistant-answer MarkdownH2,
+    .assistant-answer MarkdownH3 {
+        color: #f0f0f0;
+        background: transparent;
+        text-style: bold;
+        margin: 1 0 0 0;
+        padding: 0;
+        content-align: left middle;
+    }
+    .assistant-answer MarkdownH1 { color: #72a7e8; }
+    .assistant-answer MarkdownH2 { color: #8db8eb; }
+    .assistant-answer MarkdownH3 { color: #a9c9ed; }
+    .assistant-answer MarkdownFence {
+        background: #131820;
+        border-left: solid #4a90e2;
+        margin: 1 0;
+        padding: 0 1;
+    }
+    .assistant-answer MarkdownBlockQuote {
+        background: #141414;
+        border-left: solid #666666;
+        color: #bdbdbd;
+    }
+    .assistant-answer MarkdownTable { margin: 1 0; }
+
+    /* Thought：思考中展开并计时，结束后折叠；用户仍可点击标题重开 */
+    .thought-block {
         margin: 1 0 0 0;
         border: none;
         background: transparent;
-        padding: 0 0;
+        padding: 0;
     }
-    Collapsible > .collapsible--title { color: #f5a623; text-style: bold; }
-    Collapsible Static { color: #9a9a9a; padding: 0 0 0 2; }
+    .thought-block > .collapsible--title {
+        color: #f5a623;
+        text-style: bold;
+        padding: 0;
+    }
+    .thought-content {
+        color: #a9a9a9;
+        padding: 0 1 0 3;
+        margin: 0;
+    }
+    .thought-content MarkdownParagraph { margin: 0 0 1 0; }
+    .thought-content MarkdownFence { background: #151515; border-left: solid #555555; }
 
     /* 每轮结束标记行：Build · 模型 · 耗时 */
     .runmark { color: #6f6f6f; padding: 0 0; margin: 1 0 0 0; }
@@ -130,9 +229,8 @@ class CodeAgentApp(App):
         # token 统计（累计最近一次 llm_call 的 usage 用于状态栏百分比）
         self._budget = self.orch.config.context_token_budget
         self._last_total_tokens = 0
-        # 当前正在进行的思考块与计时
-        self._think_widget: Optional[Collapsible] = None
-        self._think_t0 = 0.0
+        # 每个主/子 Agent 当前活跃的思考块；按 (agent, depth) 隔离
+        self._thoughts: dict[tuple[str, int], ThoughtBlock] = {}
         self._busy = False
         # 本轮（从提交到 final 结束）计时
         self._run_t0 = 0.0
@@ -185,12 +283,36 @@ class CodeAgentApp(App):
         return self.query_one("#log", VerticalScroll)
 
     def _add_bubble(self, text: str, role: str = "assistant") -> None:
-        self._log().mount(Bubble(text, role=role))
+        widget = AssistantAnswer(text) if role == "assistant" else Bubble(text, role=role)
+        self._log().mount(widget)
         self._log().scroll_end(animate=False)
 
     def _add_toolline(self, text: str, is_error: bool = False) -> None:
         self._log().mount(ToolLine(text, is_error=is_error))
         self._log().scroll_end(animate=False)
+
+    @staticmethod
+    def _thought_key(data: dict) -> tuple[str, int]:
+        return str(data.get("agent", "?")), int(data.get("depth", 0) or 0)
+
+    def _begin_thought(self, data: dict) -> None:
+        key = self._thought_key(data)
+        previous = self._thoughts.get(key)
+        if previous is not None:
+            previous.finish()
+        block = ThoughtBlock()
+        self._thoughts[key] = block
+        self._log().mount(block)
+        self._log().scroll_end(animate=False)
+
+    def _finish_thought(self, data: dict) -> None:
+        block = self._thoughts.get(self._thought_key(data))
+        if block is not None:
+            block.finish()
+
+    def _finish_all_thoughts(self) -> None:
+        for block in self._thoughts.values():
+            block.finish()
 
     # ---------- 事件回调（在 worker 线程被调用，需转回 UI 线程）----------
     def _on_event(self, kind: str, data: dict) -> None:
@@ -200,14 +322,12 @@ class CodeAgentApp(App):
     def _handle_event(self, kind: str, data: dict) -> None:
         agent = data.get("agent", "?")
         if kind == "think_start":
-            self._think_t0 = time.monotonic()
-            self._think_widget = Collapsible(title="+ Thought", collapsed=True)
-            self._log().mount(self._think_widget)
+            # 模型调用开始：立即显示展开状态，并在 UI 线程实时刷新耗时。
+            self._begin_thought(data)
         elif kind == "reasoning":
-            elapsed = time.monotonic() - self._think_t0 if self._think_t0 else 0.0
-            if self._think_widget is not None:
-                self._think_widget.title = f"+ Thought: {elapsed:.1f}s"
-                self._think_widget.mount(Static(data.get("text", "")))
+            block = self._thoughts.get(self._thought_key(data))
+            if block is not None:
+                block.append_reasoning(str(data.get("text", "")))
             self._log().scroll_end(animate=False)
         elif kind == "llm_call":
             usage = data.get("usage") or {}
@@ -216,6 +336,8 @@ class CodeAgentApp(App):
                 self._last_total_tokens = total
                 self._refresh_status()
         elif kind == "tool_call":
+            # 模型已给出本轮决策：保留 Thought 标题，但自动折叠正文。
+            self._finish_thought(data)
             self._add_toolline(f"■ {data.get('tool')} · {agent}  {data.get('args', {})}")
         elif kind == "tool_result":
             tag = "ERR" if data.get("is_error") else "OK"
@@ -224,6 +346,7 @@ class CodeAgentApp(App):
                 is_error=bool(data.get("is_error")),
             )
         elif kind == "permission_denied":
+            self._finish_thought(data)
             self._add_toolline(f"  └ 权限拒绝 {data.get('tool')}: {data.get('reason', '')}",
                                is_error=True)
         elif kind == "memory_injected":
@@ -231,6 +354,8 @@ class CodeAgentApp(App):
         elif kind == "compaction":
             self._add_toolline(f"  · 上下文压缩 {data.get('before')} -> {data.get('after')} 条")
         elif kind == "final":
+            # 最终回答到达：先收起该 Agent 的思考，再展示 Markdown 回答。
+            self._finish_thought(data)
             content = data.get("content", "")
             if content:
                 self._add_bubble(content, role="assistant")
@@ -303,6 +428,8 @@ class CodeAgentApp(App):
 
     def action_clear_ctx(self) -> None:
         self.orch = self._build_orch()
+        self._finish_all_thoughts()
+        self._thoughts.clear()
         self._log().remove_children()
         self._last_total_tokens = 0
         self._refresh_status()
@@ -330,6 +457,8 @@ class CodeAgentApp(App):
 
     def _on_agent_done(self) -> None:
         self._busy = False
+        # 异常或达到迭代上限时也确保没有 Thought 遗留在展开状态。
+        self._finish_all_thoughts()
         # 每轮结束的小标记行：Build · 模型 · 耗时
         elapsed = time.monotonic() - self._run_t0 if self._run_t0 else 0.0
         self._log().mount(RunMark(f"■ Build · {self.args.model} · {elapsed:.1f}s"))
